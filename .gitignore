@@ -1,0 +1,32 @@
+# Gradle
+.gradle/
+**/build/
+gradle-app.setting
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+out/
+
+# Local Android SDK path
+local.properties
+
+# Generated packages
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Signing keys and secrets
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db
