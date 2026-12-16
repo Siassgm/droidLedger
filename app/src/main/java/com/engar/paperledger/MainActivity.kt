@@ -1,6 +1,7 @@
 package com.engar.paperledger
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -13,6 +14,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,8 +50,20 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun PaperLedgerApp() {
-    val ink = Color(0xFF222222)
-    val paper = Color(0xFFFFFDF7)
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("paper_ledger_settings", Context.MODE_PRIVATE)
+    }
+    var isDark by remember {
+        mutableStateOf(prefs.getBoolean("dark_theme", false))
+    }
+    var isRtl by remember {
+        mutableStateOf(prefs.getBoolean("rtl_layout", true))
+    }
+
+    val ink = if (isDark) Color(0xFFF2F0E9) else Color(0xFF222222)
+    val paper = if (isDark) Color(0xFF17191C) else Color(0xFFFFFDF7)
+    val secondaryPaper = if (isDark) Color(0xFF25282D) else Color(0xFFF2F0E9)
     var lines by remember {
         mutableStateOf(
             listOf(
@@ -71,9 +87,29 @@ private fun PaperLedgerApp() {
         .groupBy { it.unit }
         .mapValues { (_, rows) -> rows.sumOf { it.amount } }
 
-    MaterialTheme(colorScheme = lightColorScheme(
-        primary = ink, background = paper, surface = paper
-    )) {
+    val colors = if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFF80CBC4),
+            background = paper,
+            surface = paper,
+            onBackground = ink,
+            onSurface = ink
+        )
+    } else {
+        lightColorScheme(
+            primary = ink,
+            background = paper,
+            surface = paper,
+            onBackground = ink,
+            onSurface = ink
+        )
+    }
+
+    MaterialTheme(colorScheme = colors) {
+        CompositionLocalProvider(
+            LocalLayoutDirection provides
+                if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+        ) {
         Scaffold(containerColor = paper) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
                 Row(
@@ -85,15 +121,37 @@ private fun PaperLedgerApp() {
                         Text("دفتر کاغذی", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = ink)
                         Text("آفلاین · مانده به تفکیک واحد", fontSize = 12.sp, color = Color.Gray)
                     }
-                    TextButton(onClick = {
-                        selected = null
-                        editType = lines.lastOrNull()?.type ?: LineType.TITLE
-                        editContent = ""
-                        editAmount = "0"
-                        editUnit = "هزار تومان"
-                        editPaid = false
-                        editorOpen = true
-                    }) { Text("+ ردیف") }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("تم تیره", fontSize = 11.sp, color = ink)
+                            Switch(
+                                checked = isDark,
+                                onCheckedChange = {
+                                    isDark = it
+                                    prefs.edit().putBoolean("dark_theme", it).apply()
+                                }
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("راست‌چین", fontSize = 11.sp, color = ink)
+                            Switch(
+                                checked = isRtl,
+                                onCheckedChange = {
+                                    isRtl = it
+                                    prefs.edit().putBoolean("rtl_layout", it).apply()
+                                }
+                            )
+                        }
+                        TextButton(onClick = {
+                            selected = null
+                            editType = lines.lastOrNull()?.type ?: LineType.TITLE
+                            editContent = ""
+                            editAmount = "0"
+                            editUnit = "هزار تومان"
+                            editPaid = false
+                            editorOpen = true
+                        }) { Text("+ ردیف") }
+                    }
                 }
 
                 LazyColumn(
@@ -143,7 +201,7 @@ private fun PaperLedgerApp() {
                     }
                 }
 
-                Column(Modifier.fillMaxWidth().background(Color(0xFFF2F0E9)).padding(14.dp)) {
+                Column(Modifier.fillMaxWidth().background(secondaryPaper).padding(14.dp)) {
                     Text("ماندهٔ پرداخت‌نشده", fontWeight = FontWeight.Bold, color = ink)
                     if (balances.isEmpty()) Text("۰", color = ink)
                     balances.forEach { (unit, total) ->
@@ -185,28 +243,28 @@ private fun PaperLedgerApp() {
                                 label = { Text("عدد (+ ورودی، - خروجی)") },
                                 singleLine = true
                             )
-                            // Vertical drag accelerates amount changes; tap the field to edit precisely.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("تنظیم سریع عدد", fontSize = 12.sp, color = Color.Gray)
-                                Spacer(Modifier.width(8.dp))
-                                Box(
-                                    Modifier.weight(1f).height(42.dp)
-                                        .background(Color(0xFFE7E4DC), RoundedCornerShape(8.dp))
-                                        .pointerInput(editAmount) {
-                                            detectVerticalDragGestures(
-                                                onVerticalDrag = { change, dragAmountY ->
-                                                    change.consume()
-                                                    dragAmount += -dragAmountY
-                                                    val current = editAmount.toDoubleOrNull() ?: 0.0
-                                                    val scale = max(1.0, abs(dragAmount) / 18.0)
-                                                    val delta = (dragAmount / 18.0 * scale).toInt()
-                                                    editAmount = (current + delta).toLong().toString()
-                                                    dragAmount = 0.0
-                                                }
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) { Text("↑ کشیدن به بالا: افزایش   ·   ↓ کاهش", fontSize = 11.sp, color = ink) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("تغییر عدد", fontSize = 12.sp, color = Color.Gray)
+                                OutlinedButton(onClick = {
+                                    val current = editAmount.toLongOrNull() ?: 0L
+                                    editAmount = (current - 10L).toString()
+                                }) { Text("−۱۰") }
+                                OutlinedButton(onClick = {
+                                    val current = editAmount.toLongOrNull() ?: 0L
+                                    editAmount = (current - 1L).toString()
+                                }) { Text("−۱") }
+                                OutlinedButton(onClick = {
+                                    val current = editAmount.toLongOrNull() ?: 0L
+                                    editAmount = (current + 1L).toString()
+                                }) { Text("+۱") }
+                                OutlinedButton(onClick = {
+                                    val current = editAmount.toLongOrNull() ?: 0L
+                                    editAmount = (current + 10L).toString()
+                                }) { Text("+۱۰") }
                             }
                             OutlinedTextField(
                                 value = editUnit, onValueChange = { editUnit = it },
@@ -249,6 +307,7 @@ private fun PaperLedgerApp() {
                     }
                 }
             )
+        }
         }
     }
 }
