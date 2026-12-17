@@ -26,6 +26,7 @@ secrets.properties
 # Logs and temporary files
 *.log
 *.tmp
+*.before-*
 
 # OS files
 .DS_Store

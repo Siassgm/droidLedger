@@ -123,4 +123,39 @@ class LedgerParserTest {
         )
     }
 
+
+    @Test
+    fun parsesIndependentSettlementAmount() {
+        val result = LedgerParser.parse(
+            """
+            + 100 noodles @ 70
+            - 100 cost @ 70
+            """.trimIndent()
+        )
+
+        val transactions = result.roots.filter {
+            it.kind == LedgerParser.Kind.TRANSACTION
+        }
+
+        assertEquals(2, transactions.size)
+
+        assertEquals(100.0, transactions[0].amount!!, 0.001)
+        assertTrue(transactions[0].settled)
+        assertEquals(70.0, transactions[0].settlementAmount!!, 0.001)
+
+        assertEquals(-100.0, transactions[1].amount!!, 0.001)
+        assertTrue(transactions[1].settled)
+        assertEquals(70.0, transactions[1].settlementAmount!!, 0.001)
+    }
+
+    @Test
+    fun parsesPersianDigitsInSettlementAmount() {
+        val result = LedgerParser.parse("+ ۱۰۰ خرید @ ۷۰")
+        val transaction = result.roots.first()
+
+        assertEquals(100.0, transaction.amount!!, 0.001)
+        assertEquals("خرید", transaction.content)
+        assertTrue(transaction.settled)
+        assertEquals(70.0, transaction.settlementAmount!!, 0.001)
+    }
 }

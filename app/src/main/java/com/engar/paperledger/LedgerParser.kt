@@ -32,6 +32,7 @@ object LedgerParser {
         val content: String,
         val amount: Double? = null,
         val settled: Boolean = false,
+        val settlementAmount: Double? = null,
         val children: MutableList<Node> = mutableListOf()
     )
 
@@ -157,34 +158,63 @@ object LedgerParser {
 
                 line.startsWith("+") || line.startsWith("-") -> {
                     val marker = line.substring(0, 1)
-                    val body = line.substring(1).trim()
-                    val settled = Regex("""(?:^|\s)@\s*$""").containsMatchIn(body)
+                              val body = line.substring(1).trim()
+                    val atIndex = body.indexOf('@')
+                    val settled = atIndex >= 0
+
                     val amountBody = if (settled) {
-                        body.replace(Regex("""(?:^|\s)@\s*$"""), "").trim()
+                        body.substring(0, atIndex).trim()
                     } else {
                         body
                     }
 
-                    val amountMatch = Regex(
+                    val settlementBody = if (settled) {
+                        body.substring(atIndex + 1).trim()
+                    } else {
+                        ""
+                    }
+
+                    val amountRegex = Regex(
                         """^[+-]?\s*[\d۰-۹٠-٩]+(?:[.,٬٫][\d۰-۹٠-٩]+)*"""
-                    ).find(amountBody)
+                    )
 
-                    val amount = amountMatch?.value
-                        ?.filterNot { it.isWhitespace() }
-                        ?.replace('٫', '.')
-                        ?.replace("٬", "")
-                        ?.replace(",", ".")
-                        ?.map { char ->
-                            when (char) {
-                                in '۰'..'۹' -> ('0'.code + char.code - '۰'.code).toChar()
-                                in '٠'..'٩' -> ('0'.code + char.code - '٠'.code).toChar()
-                                else -> char
+                    fun parseNumericAmount(raw: String): Double? {
+                        val match = amountRegex.find(raw) ?: return null
+
+                        val normalized = match.value
+                            .filterNot { it.isWhitespace() }
+                            .replace('٫', '.')
+                            .replace("٬", "")
+                            .replace(",", ".")
+                            .map { char ->
+                                when (char) {
+                                    in '۰'..'۹' ->
+                                        ('0'.code + char.code - '۰'.code).toChar()
+                                    in '٠'..'٩' ->
+                                        ('0'.code + char.code - '٠'.code).toChar()
+                                    else -> char
+                                }
                             }
-                        }
-                        ?.joinToString("")
-                        ?.toDoubleOrNull()
-                        ?.let { if (marker == "-") -kotlin.math.abs(it) else kotlin.math.abs(it) }
+                            .joinToString("")
 
+                        return normalized.toDoubleOrNull()
+                    }
+
+                    val parsedAmount = parseNumericAmount(amountBody)
+                    val amount = parsedAmount?.let {
+                        if (marker == "-") -kotlin.math.abs(it)
+                        else kotlin.math.abs(it)
+                    }
+
+                    val settlementAmount = if (settled && settlementBody.isNotEmpty()) {
+                        parseNumericAmount(settlementBody)?.let {
+                            kotlin.math.abs(it)
+                        }
+                    } else {
+                        null
+                    }
+
+                    val amountMatch = amountRegex.find(amountBody)
                     val description = if (amountMatch != null) {
                         amountBody.substring(amountMatch.range.last + 1).trim()
                     } else {
@@ -197,7 +227,8 @@ object LedgerParser {
                         marker = marker,
                         content = description,
                         amount = amount,
-                        settled = settled
+                        settled = settled,
+                        settlementAmount = settlementAmount
                     )
                     currentParent().add(node)
 
