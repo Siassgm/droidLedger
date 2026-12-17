@@ -1,5 +1,7 @@
 package com.engar.paperledger
 
+import java.math.BigDecimal
+
 /**
  * Converts notebook text into a structural tree.
  *
@@ -20,9 +22,20 @@ object LedgerParser {
         CLOSE_CATEGORY
     }
 
+    enum class Severity { WARNING, ERROR }
+
     data class Diagnostic(
         val lineNumber: Int,
-        val message: String
+        val message: String,
+        val severity: Severity = Severity.ERROR
+    )
+
+    /** Opening and closing line of one scope. closeLine is null while unclosed. */
+    data class ScopePair(
+        val kind: Kind,
+        val name: String,
+        val openLine: Int,
+        val closeLine: Int?
     )
 
     data class Node(
@@ -30,241 +43,191 @@ object LedgerParser {
         val kind: Kind,
         val marker: String,
         val content: String,
-        val amount: Double? = null,
+        val amount: BigDecimal? = null,
         val settled: Boolean = false,
-        val settlementAmount: Double? = null,
+        /** null with settled = true means the whole amount is settled. */
+        val settlementAmount: BigDecimal? = null,
         val children: MutableList<Node> = mutableListOf()
     )
 
     data class Result(
         val roots: List<Node>,
-        val diagnostics: List<Diagnostic>
+        val diagnostics: List<Diagnostic>,
+        val pairs: List<ScopePair>
     )
 
-    private data class Frame(
-        val node: Node,
-        val kind: Kind
-    )
+    private const val DIGIT = "[0-9۰-۹٠-٩]"
+
+    // "," and "٬" group thousands; "." and "٫" mark decimals.
+    private val validNumber =
+        Regex("(?:$DIGIT{1,3}(?:[,٬]$DIGIT{3})+|$DIGIT+)(?:[.٫]$DIGIT+)?")
+    private val numberToken = Regex("^$DIGIT(?:[0-9۰-۹٠-٩.,٫٬]*$DIGIT)?")
+
+    /** Returns the leading number and the remaining text, or null if invalid. */
+    private fun readNumber(text: String): Pair<BigDecimal, String>? {
+        val token = numberToken.find(text)?.value ?: return null
+        if (!validNumber.matches(token)) return null
+
+        val normalized = buildString {
+            for (char in token) {
+                when (char) {
+                    ',', '٬' -> {}
+                    '٫' -> append('.')
+                    '.' -> append('.')
+                    else -> append(Character.digit(char, 10))
+                }
+            }
+        }
+        return BigDecimal(normalized) to text.substring(token.length).trim()
+    }
+
+    private fun clean(text: String): String =
+        text.trim { it.isWhitespace() || it == '\u200E' || it == '\u200F' }
+
+    private fun description(text: String): String =
+        clean(text).replace(Regex("\\s+"), " ")
 
     fun parse(text: String): Result {
         val roots = mutableListOf<Node>()
         val diagnostics = mutableListOf<Diagnostic>()
-        val scopes = mutableListOf<Frame>()
-
-        // Calculation nodes act as parents for the following result lines.
-        val calculations = mutableListOf<Node>()
+        val pairs = mutableListOf<ScopePair>()
+        val scopes = mutableListOf<Node>()
 
         fun currentParent(): MutableList<Node> =
-            calculations.lastOrNull()?.children
-                ?: scopes.lastOrNull()?.node?.children
-                ?: roots
+            scopes.lastOrNull()?.children ?: roots
 
-        fun clearCalculations() {
-            calculations.clear()
+        fun warn(lineNumber: Int, message: String) {
+            diagnostics += Diagnostic(lineNumber, message, Severity.WARNING)
         }
 
-        fun closeScope(kind: Kind, lineNumber: Int) {
+        fun label(kind: Kind) =
+            if (kind == Kind.ACCOUNT) "حساب" else "دسته‌بندی"
+
+        fun finish(node: Node, closeLine: Int?) {
+            pairs += ScopePair(node.kind, node.content, node.lineNumber, closeLine)
+            if (closeLine == null) {
+                warn(node.lineNumber, "${label(node.kind)} باز مانده و بسته نشده است.")
+            }
+        }
+
+        fun closeScope(kind: Kind, name: String, lineNumber: Int) {
             val index = scopes.indexOfLast { it.kind == kind }
 
             if (index < 0) {
                 diagnostics += Diagnostic(
                     lineNumber,
-                    if (kind == Kind.ACCOUNT)
-                        "حساب بازی برای بستن وجود ندارد."
-                    else
-                        "دسته‌بندی بازی برای بستن وجود ندارد."
+                    "${label(kind)} بازی برای بستن وجود ندارد."
                 )
                 return
             }
 
-            // Closing a scope also ends calculation contexts nested inside it.
-            while (scopes.size > index) {
-                scopes.removeAt(scopes.lastIndex)
+            // Scopes opened inside the closed one are left unclosed.
+            while (scopes.size > index + 1) {
+                finish(scopes.removeAt(scopes.lastIndex), null)
             }
-            clearCalculations()
+
+            val opened = scopes.removeAt(index)
+            if (name.isNotEmpty() && name != opened.content) {
+                warn(
+                    lineNumber,
+                    "نام خط بستن با «${opened.content}» (خط ${opened.lineNumber}) یکی نیست."
+                )
+            }
+            finish(opened, lineNumber)
         }
+
+        fun add(lineNumber: Int, kind: Kind, marker: String, content: String = "") =
+            Node(lineNumber, kind, marker, content).also { currentParent().add(it) }
 
         text.split('\n').forEachIndexed { index, rawLine ->
             val lineNumber = index + 1
-            val line = rawLine.removeSuffix("\r")
+            val line = clean(rawLine)
 
-            if (line.isBlank()) return@forEachIndexed
+            if (line.isEmpty()) return@forEachIndexed
+
+            val stars = line.takeWhile { it == '*' }.length
+            val afterStars = line.substring(stars)
+            val isScopeLine = stars in 1..2 &&
+                (afterStars.isEmpty() || afterStars.first().isWhitespace())
 
             when {
-                line == "**" -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.CLOSE_ACCOUNT, "**", ""
-                    )
-                    currentParent().add(node)
-                    closeScope(Kind.ACCOUNT, lineNumber)
+                isScopeLine -> {
+                    val kind = if (stars == 2) Kind.ACCOUNT else Kind.CATEGORY
+                    val marker = "*".repeat(stars)
+                    val rest = description(afterStars)
+
+                    if (rest.isEmpty() || rest.startsWith("/")) {
+                        val name = description(rest.removePrefix("/"))
+                        add(
+                            lineNumber,
+                            if (stars == 2) Kind.CLOSE_ACCOUNT else Kind.CLOSE_CATEGORY,
+                            marker,
+                            name
+                        )
+                        closeScope(kind, name, lineNumber)
+                    } else {
+                        scopes.add(add(lineNumber, kind, marker, rest))
+                    }
                 }
 
-                line == "*" -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.CLOSE_CATEGORY, "*", ""
-                    )
-                    currentParent().add(node)
-                    closeScope(Kind.CATEGORY, lineNumber)
-                }
-
-                line.startsWith("** ") -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.ACCOUNT, "**",
-                        line.substring(3).trim()
-                    )
-                    currentParent().add(node)
-                    scopes.add(Frame(node, Kind.ACCOUNT))
-                }
-
-                line.startsWith("* ") -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.CATEGORY, "*",
-                        line.substring(2).trim()
-                    )
-                    currentParent().add(node)
-                    scopes.add(Frame(node, Kind.CATEGORY))
-                }
-
-                line == "===" -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.FINAL_BALANCE, "===", ""
-                    )
-                    currentParent().add(node)
-                    calculations.add(node)
-                }
-
-                line == "==" -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.GROUP_BY_SIGN, "==", ""
-                    )
-                    currentParent().add(node)
-                    calculations.add(node)
-                }
-
-                line == "=" -> {
-                    clearCalculations()
-                    val node = Node(
-                        lineNumber, Kind.GROUP_BY_DESCRIPTION, "=", ""
-                    )
-                    currentParent().add(node)
-                    calculations.add(node)
-                }
+                line == "===" -> add(lineNumber, Kind.FINAL_BALANCE, line)
+                line == "==" -> add(lineNumber, Kind.GROUP_BY_SIGN, line)
+                line == "=" -> add(lineNumber, Kind.GROUP_BY_DESCRIPTION, line)
 
                 line.startsWith("+") || line.startsWith("-") -> {
                     val marker = line.substring(0, 1)
-                              val body = line.substring(1).trim()
+                    val body = clean(line.substring(1))
                     val atIndex = body.indexOf('@')
-                    val settled = atIndex >= 0
+                    val amountBody =
+                        if (atIndex >= 0) clean(body.substring(0, atIndex)) else body
+                    val settlementBody =
+                        if (atIndex >= 0) clean(body.substring(atIndex + 1)) else ""
 
-                    val amountBody = if (settled) {
-                        body.substring(0, atIndex).trim()
-                    } else {
-                        body
+                    val main = readNumber(amountBody)
+                    var content = main?.second ?: amountBody
+                    var settled = atIndex >= 0
+                    var settlementAmount: BigDecimal? = null
+
+                    if (main == null) {
+                        diagnostics += Diagnostic(lineNumber, "مبلغ تراکنش قابل تشخیص نیست.")
                     }
 
-                    val settlementBody = if (settled) {
-                        body.substring(atIndex + 1).trim()
-                    } else {
-                        ""
-                    }
-
-                    val amountRegex = Regex(
-                        """^[+-]?\s*[\d۰-۹٠-٩]+(?:[.,٬٫][\d۰-۹٠-٩]+)*"""
-                    )
-
-                    fun parseNumericAmount(raw: String): Double? {
-                        val match = amountRegex.find(raw) ?: return null
-
-                        val normalized = match.value
-                            .filterNot { it.isWhitespace() }
-                            .replace('٫', '.')
-                            .replace("٬", "")
-                            .replace(",", ".")
-                            .map { char ->
-                                when (char) {
-                                    in '۰'..'۹' ->
-                                        ('0'.code + char.code - '۰'.code).toChar()
-                                    in '٠'..'٩' ->
-                                        ('0'.code + char.code - '٠'.code).toChar()
-                                    else -> char
-                                }
+                    if (settlementBody.isNotEmpty()) {
+                        val settlement = readNumber(settlementBody)
+                        if (settlement == null) {
+                            // Never read a mistyped amount as a full settlement.
+                            settled = false
+                            diagnostics += Diagnostic(lineNumber, "مبلغ تسویه قابل تشخیص نیست.")
+                        } else {
+                            settlementAmount = settlement.first
+                            content = "$content ${settlement.second}"
+                            if (main != null && settlement.first > main.first) {
+                                warn(lineNumber, "مبلغ تسویه از مبلغ تراکنش بیشتر است.")
                             }
-                            .joinToString("")
-
-                        return normalized.toDoubleOrNull()
-                    }
-
-                    val parsedAmount = parseNumericAmount(amountBody)
-                    val amount = parsedAmount?.let {
-                        if (marker == "-") -kotlin.math.abs(it)
-                        else kotlin.math.abs(it)
-                    }
-
-                    val settlementAmount = if (settled && settlementBody.isNotEmpty()) {
-                        parseNumericAmount(settlementBody)?.let {
-                            kotlin.math.abs(it)
                         }
-                    } else {
-                        null
                     }
 
-                    val amountMatch = amountRegex.find(amountBody)
-                    val description = if (amountMatch != null) {
-                        amountBody.substring(amountMatch.range.last + 1).trim()
-                    } else {
-                        amountBody
-                    }
-
-                    val node = Node(
-                        lineNumber = lineNumber,
-                        kind = Kind.TRANSACTION,
-                        marker = marker,
-                        content = description,
-                        amount = amount,
-                        settled = settled,
-                        settlementAmount = settlementAmount
-                    )
-                    currentParent().add(node)
-
-                    if (amount == null) {
-                        diagnostics += Diagnostic(
-                            lineNumber,
-                            "مبلغ تراکنش قابل تشخیص نیست."
-                        )
-                    }
-                }
-
-                else -> {
-                    clearCalculations()
                     currentParent().add(
                         Node(
                             lineNumber = lineNumber,
-                            kind = Kind.DESCRIPTION,
-                            marker = "",
-                            content = line
+                            kind = Kind.TRANSACTION,
+                            marker = marker,
+                            content = description(content),
+                            amount = main?.first?.let { if (marker == "-") it.negate() else it },
+                            settled = settled,
+                            settlementAmount = settlementAmount
                         )
                     )
                 }
+
+                else -> add(lineNumber, Kind.DESCRIPTION, "", line)
             }
         }
 
-        scopes.forEach { frame ->
-            diagnostics += Diagnostic(
-                frame.node.lineNumber,
-                when (frame.kind) {
-                    Kind.ACCOUNT -> "حساب باز مانده و بسته نشده است."
-                    Kind.CATEGORY -> "دسته‌بندی باز مانده و بسته نشده است."
-                    else -> "ساختار باز مانده است."
-                }
-            )
+        while (scopes.isNotEmpty()) {
+            finish(scopes.removeAt(scopes.lastIndex), null)
         }
 
-        return Result(roots, diagnostics)
+        return Result(roots, diagnostics, pairs.sortedBy { it.openLine })
     }
 }

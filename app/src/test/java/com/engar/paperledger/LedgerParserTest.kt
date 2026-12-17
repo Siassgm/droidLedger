@@ -2,6 +2,7 @@ package com.engar.paperledger
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.math.BigDecimal
 
 class LedgerParserTest {
 
@@ -31,8 +32,8 @@ class LedgerParserTest {
         assertEquals("حساب شخصی", account.content)
         assertEquals("کافه", category.content)
         assertEquals(2, transactions.size)
-        assertEquals(190.0, transactions[0].amount!!, 0.001)
-        assertEquals(-120.0, transactions[1].amount!!, 0.001)
+        assertAmount("190", transactions[0].amount)
+        assertAmount("-120", transactions[1].amount)
         assertTrue(result.diagnostics.isEmpty())
     }
 
@@ -42,7 +43,7 @@ class LedgerParserTest {
         val transaction = result.roots.first()
 
         assertEquals(LedgerParser.Kind.TRANSACTION, transaction.kind)
-        assertEquals(195.0, transaction.amount!!, 0.001)
+        assertAmount("195", transaction.amount)
         assertEquals("noodles", transaction.content)
         assertTrue(transaction.settled)
     }
@@ -139,13 +140,13 @@ class LedgerParserTest {
 
         assertEquals(2, transactions.size)
 
-        assertEquals(100.0, transactions[0].amount!!, 0.001)
+        assertAmount("100", transactions[0].amount)
         assertTrue(transactions[0].settled)
-        assertEquals(70.0, transactions[0].settlementAmount!!, 0.001)
+        assertAmount("70", transactions[0].settlementAmount)
 
-        assertEquals(-100.0, transactions[1].amount!!, 0.001)
+        assertAmount("-100", transactions[1].amount)
         assertTrue(transactions[1].settled)
-        assertEquals(70.0, transactions[1].settlementAmount!!, 0.001)
+        assertAmount("70", transactions[1].settlementAmount)
     }
 
     @Test
@@ -153,9 +154,69 @@ class LedgerParserTest {
         val result = LedgerParser.parse("+ ۱۰۰ خرید @ ۷۰")
         val transaction = result.roots.first()
 
-        assertEquals(100.0, transaction.amount!!, 0.001)
+        assertAmount("100", transaction.amount)
         assertEquals("خرید", transaction.content)
         assertTrue(transaction.settled)
-        assertEquals(70.0, transaction.settlementAmount!!, 0.001)
+        assertAmount("70", transaction.settlementAmount)
+    }
+
+    private fun assertAmount(expected: String, actual: BigDecimal?) {
+        assertNotNull(actual)
+        assertEquals(0, BigDecimal(expected).compareTo(actual))
+    }
+
+    private fun first(text: String) = LedgerParser.parse(text).roots.first()
+
+    @Test
+    fun readsThousandsAndDecimals() {
+        assertAmount("1000", first("+ 1,000").amount)
+        assertAmount("1000000", first("+ ۱٬۰۰۰٬۰۰۰").amount)
+        assertAmount("2.5", first("+ ۲٫۵ شیر").amount)
+        assertNull(first("+ 1,5").amount)
+    }
+
+    @Test
+    fun ignoresSurroundingSpaces() {
+        val result = LedgerParser.parse("  * کافه  \n   + 5\n* ")
+        assertEquals(3, result.pairs.single().closeLine)
+        assertTrue(result.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun pairsNamedClosers() {
+        val result = LedgerParser.parse(
+            "** حساب\n* کافه\n* شیر\n* /شیر\n* /کافه\n** /حساب"
+        )
+        assertEquals(listOf(6, 5, 4), result.pairs.map { it.closeLine })
+        assertTrue(result.diagnostics.isEmpty())
+    }
+
+    @Test
+    fun warnsOnMismatchAndUnclosedInner() {
+        assertEquals(1, LedgerParser.parse("* کافه\n* /مهراد").diagnostics.size)
+
+        val result = LedgerParser.parse("** حساب\n* کافه\n** /حساب")
+        assertEquals(2, result.diagnostics.single().lineNumber)
+        assertNull(result.pairs[1].closeLine)
+    }
+
+    @Test
+    fun calculationMarkerDoesNotAdoptFollowingLines() {
+        val category = first("* کافه\n=\n+ 5\n* /کافه")
+        assertEquals(
+            LedgerParser.Kind.TRANSACTION,
+            category.children[1].kind
+        )
+        assertTrue(category.children[0].children.isEmpty())
+    }
+
+    @Test
+    fun checksSettlementAmount() {
+        val over = LedgerParser.parse("+ 100 @ 130")
+        assertEquals(LedgerParser.Severity.WARNING, over.diagnostics.single().severity)
+
+        val bad = LedgerParser.parse("+ 100 @ abc")
+        assertFalse(bad.roots.first().settled)
+        assertEquals(1, bad.diagnostics.size)
     }
 }
