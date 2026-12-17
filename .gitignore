@@ -27,6 +27,7 @@ secrets.properties
 *.log
 *.tmp
 *.before-*
+*.patch
 
 # OS files
 .DS_Store
