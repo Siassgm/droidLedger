@@ -15,6 +15,7 @@ object LedgerParser {
         CATEGORY,
         TRANSACTION,
         DESCRIPTION,
+        COMMENT,
         GROUP_BY_DESCRIPTION,
         GROUP_BY_SIGN,
         FINAL_BALANCE,
@@ -151,6 +152,8 @@ object LedgerParser {
                 (afterStars.isEmpty() || afterStars.first().isWhitespace())
 
             when {
+                line.startsWith("#") ->
+                    add(lineNumber, Kind.COMMENT, "#", description(line.removePrefix("#")))
                 isScopeLine -> {
                     val kind = if (stars == 2) Kind.ACCOUNT else Kind.CATEGORY
                     val marker = "*".repeat(stars)
