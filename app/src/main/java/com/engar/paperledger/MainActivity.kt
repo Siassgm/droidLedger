@@ -186,24 +186,37 @@ private fun LedgerEditor(
         listOf(0) + value.text.indices.filter { value.text[it] == '\n' }.map { it + 1 }
     }
 
-    Row(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+    Box(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 400.dp).padding(start = 52.dp),
+            textStyle = TextStyle(
+                color = ink,
+                fontSize = 13.sp,
+                lineHeight = 30.sp,
+                textDirection =
+                    if (isRtl) TextDirection.ContentOrRtl else TextDirection.ContentOrLtr
+            ),
+            cursorBrush = SolidColor(ink),
+            visualTransformation = transformation,
+            onTextLayout = { layout = it }
+        )
+        // The gutter must span the whole text height to receive taps on every line.
+        Row(Modifier.matchParentSize()) {
         // Numbers only real lines; result lines stay unnumbered.
         Canvas(
-            Modifier.width(52.dp).pointerInput(value.text, value.selection, insertions) {
+            Modifier.width(52.dp).fillMaxHeight().pointerInput(value.text, value.selection, insertions) {
                 detectTapGestures { tap ->
                     val result = layout ?: return@detectTapGestures
                     if (lineStarts.isEmpty()) return@detectTapGestures
 
-                    val lineIndex = lineStarts.indices.minByOrNull { index ->
-                        val displayOffset = GhostText.toDisplay(
-                            lineStarts[index], insertions
-                        ).coerceIn(0, result.layoutInput.text.length)
-                        kotlin.math.abs(
-                            result.getLineTop(
-                                result.getLineForOffset(displayOffset)
-                            ) - tap.y
-                        )
-                    } ?: return@detectTapGestures
+                    // Line under the finger, not the nearest line top.
+                    val displayLine = result.getLineForVerticalPosition(tap.y)
+                    val sourceOffset = GhostText.toSource(
+                        result.getLineStart(displayLine), insertions
+                    )
+                    val lineIndex = GhostText.lineIndexAt(sourceOffset, lineStarts)
 
                     val lines = value.text.split('\n').toMutableList()
                     val original = lines[lineIndex]
@@ -262,21 +275,7 @@ private fun LedgerEditor(
                 drawText(number, topLeft = Offset(numberX, top))
             }
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.weight(1f).heightIn(min = 400.dp),
-            textStyle = TextStyle(
-                color = ink,
-                fontSize = 13.sp,
-                lineHeight = 30.sp,
-                textDirection =
-                    if (isRtl) TextDirection.ContentOrRtl else TextDirection.ContentOrLtr
-            ),
-            cursorBrush = SolidColor(ink),
-            visualTransformation = transformation,
-            onTextLayout = { layout = it }
-        )
+        }
     }
 }
 

@@ -219,4 +219,31 @@ class LedgerParserTest {
         assertFalse(bad.roots.first().settled)
         assertEquals(1, bad.diagnostics.size)
     }
+
+    @Test
+    fun acceptsSignAndAmountAtEndOfLine() {
+        val trailing = first("پارسا + ۲۰۰۰")
+        assertEquals(LedgerParser.Kind.TRANSACTION, trailing.kind)
+        assertAmount("2000", trailing.amount)
+        assertEquals("پارسا", trailing.content)
+
+        val settled = first("قهوه - 100 @ 30")
+        assertAmount("-100", settled.amount)
+        assertAmount("30", settled.settlementAmount)
+        assertEquals("قهوه", settled.content)
+
+        assertTrue(first("قهوه + 5 @").settled)
+    }
+
+    @Test
+    fun plainTextStaysDescription() {
+        assertEquals(LedgerParser.Kind.DESCRIPTION, first("کافه - شعبه دو").kind)
+        assertEquals(LedgerParser.Kind.DESCRIPTION, first("سال ۱۴۰۴").kind)
+        assertEquals(LedgerParser.Kind.DESCRIPTION, first("a+5 b").kind)
+    }
+
+    @Test
+    fun commentedTrailingTransactionStaysComment() {
+        assertEquals(LedgerParser.Kind.COMMENT, first("# پارسا + 2000").kind)
+    }
 }

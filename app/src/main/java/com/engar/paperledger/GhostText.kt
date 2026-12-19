@@ -60,4 +60,10 @@ object GhostText {
         }
         return offset - added
     }
+
+    /** Index of the source line containing [offset]; lineStarts is sorted. */
+    fun lineIndexAt(offset: Int, lineStarts: List<Int>): Int {
+        val found = lineStarts.binarySearch(offset)
+        return if (found >= 0) found else -found - 2
+    }
 }

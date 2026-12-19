@@ -82,6 +82,21 @@ object LedgerParser {
         return BigDecimal(normalized) to text.substring(token.length).trim()
     }
 
+    // "شرح + 2000" or "شرح - 2000 @ 500": sign and amount at the end of the line.
+    private val trailingTransaction = Regex(
+        "^(.*\\S)\\s+([+-])\\s*($DIGIT[0-9۰-۹٠-٩.,٫٬]*)" +
+            "(?:\\s*(@)(?:\\s*($DIGIT[0-9۰-۹٠-٩.,٫٬]*))?)?$"
+    )
+
+    /** Rewrites the trailing form into the leading one, for parsing only. */
+    private fun leadingForm(line: String): String {
+        if (line.first() in "+-*=#") return line
+        val match = trailingTransaction.find(line) ?: return line
+        val (description, sign, amount, at, settlement) = match.destructured
+        return "$sign $amount $description" +
+            (if (at.isEmpty()) "" else " @ $settlement")
+    }
+
     private fun clean(text: String): String =
         text.trim { it.isWhitespace() || it == '\u200E' || it == '\u200F' }
 
@@ -142,9 +157,10 @@ object LedgerParser {
 
         text.split('\n').forEachIndexed { index, rawLine ->
             val lineNumber = index + 1
-            val line = clean(rawLine)
+            val cleaned = clean(rawLine)
 
-            if (line.isEmpty()) return@forEachIndexed
+            if (cleaned.isEmpty()) return@forEachIndexed
+            val line = leadingForm(cleaned)
 
             val stars = line.takeWhile { it == '*' }.length
             val afterStars = line.substring(stars)

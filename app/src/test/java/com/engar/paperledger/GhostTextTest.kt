@@ -30,4 +30,28 @@ class GhostTextTest {
             assertTrue(GhostText.toSource(offset, insertions) in 0..text.length)
         }
     }
+
+    @Test
+    fun findsLineContainingOffset() {
+        val starts = listOf(0, 4, 9, 9 + 1)
+
+        assertEquals(0, GhostText.lineIndexAt(0, starts))
+        assertEquals(0, GhostText.lineIndexAt(3, starts))
+        assertEquals(1, GhostText.lineIndexAt(4, starts))
+        assertEquals(1, GhostText.lineIndexAt(8, starts))
+        assertEquals(3, GhostText.lineIndexAt(10, starts))
+        assertEquals(3, GhostText.lineIndexAt(99, starts))
+    }
+
+    @Test
+    fun resultRowsBelongToTheirMarkerLine() {
+        val text = "+ 1\n==\n+ 2"
+        val insertions = ghosts(text)
+        val starts = listOf(0, 4, 7)
+        // A tap on a result row maps to the end of the "==" line.
+        val sourceOffset = GhostText.toSource(7, insertions)
+
+        assertEquals(1, GhostText.lineIndexAt(sourceOffset, starts))
+    }
 }
+
